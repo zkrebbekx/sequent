@@ -22,80 +22,84 @@ type scenario struct {
 	Config map[string]any `json:"config"`
 }
 
-// scenarios are the loadable presets, keyed by name.
-var scenarios = map[string]*scenario{
-	"german-invoice-run": {
-		Name:  "german-invoice-run",
-		Title: "German invoice run (Yearly)",
-		Blurb: "A gapless, year-scoped invoice number — the unbroken run a tax authority requires.",
-		Panel: "ledger",
-		Note: "Template RE-{year}-{seq:04} with a Yearly reset. Click Allocate to watch the counter march " +
-			"RE-2026-0001, 0002, 0003 — one committed transaction, one number, no gap. Change the template and " +
-			"the live preview follows; a bad token is a construction error, not a silent literal.",
-		Config: map[string]any{
-			"template": "RE-{year}-{seq:04}",
-			"reset":    "yearly",
-			"tenant":   "handel-gmbh",
-			"series":   "RE",
-			"at":       "2026-03-14",
-		},
-	},
+// Config keys the page reads, and the reset name the presets use.
+const (
+	keyReset    = "reset"
+	keyTenant   = "tenant"
+	keySeries   = "series"
+	resetYearly = "yearly"
+)
 
-	"two-tenants": {
-		Name:  "two-tenants",
-		Title: "Two tenants, no collision",
-		Blurb: "acme and globex allocate at the same instant. Both start at 1. Their counters never touch.",
-		Panel: "scope",
-		Note: "One Store, two scopes. acme and globex allocate the same template at the same instant and both " +
-			"start at 1, because the Store key includes the tenant. The key is length-prefixed (4:acme…), so even " +
-			"a tenant that contains the delimiter cannot merge two runs into one.",
-		Config: map[string]any{
-			"a":     map[string]any{"tenant": "acme", "series": "INV"},
-			"b":     map[string]any{"tenant": "globex", "series": "INV"},
-			"reset": "yearly",
-			"at":    "2026-06-01",
+// scenarios returns the loadable presets in presentation order, the flagship
+// ledger story first.
+func scenarios() []*scenario {
+	return []*scenario{
+		{
+			Name:  "german-invoice-run",
+			Title: "German invoice run (Yearly)",
+			Blurb: "A gapless, year-scoped invoice number — the unbroken run a tax authority requires.",
+			Panel: "ledger",
+			Note: "Template RE-{year}-{seq:04} with a Yearly reset. Click Allocate to watch the counter march " +
+				"RE-2026-0001, 0002, 0003 — one committed transaction, one number, no gap. Change the template and " +
+				"the live preview follows; a bad token is a construction error, not a silent literal.",
+			Config: map[string]any{
+				"template": "RE-{year}-{seq:04}",
+				keyReset:   resetYearly,
+				keyTenant:  "handel-gmbh",
+				keySeries:  "RE",
+				"at":       "2026-03-14",
+			},
 		},
-	},
 
-	"new-year-reset": {
-		Name:  "new-year-reset",
-		Title: "New Year reset",
-		Blurb: "Allocate across Dec 31 → Jan 1 under Yearly and watch the sequence fall back to 1.",
-		Panel: "reset",
-		Note: "Under a Yearly reset, allocate a few numbers on Dec 31 2026, then advance the clock to Jan 1 2027 " +
-			"and allocate again: the number rolls to INV-2027-00001. The reset is not a special case — the period " +
-			"key changed from 2026 to 2027, so the Store starts a fresh counter. Try Monthly and Daily too.",
-		Config: map[string]any{
-			"reset": "yearly",
-			"at":    "2026-12-30",
+		{
+			Name:  "two-tenants",
+			Title: "Two tenants, no collision",
+			Blurb: "acme and globex allocate at the same instant. Both start at 1. Their counters never touch.",
+			Panel: "scope",
+			Note: "One Store, two scopes. acme and globex allocate the same template at the same instant and both " +
+				"start at 1, because the Store key includes the tenant. The key is length-prefixed (4:acme…), so even " +
+				"a tenant that contains the delimiter cannot merge two runs into one.",
+			Config: map[string]any{
+				"a":      map[string]any{keyTenant: "acme", keySeries: "INV"},
+				"b":      map[string]any{keyTenant: "globex", keySeries: "INV"},
+				keyReset: resetYearly,
+				"at":     "2026-06-01",
+			},
 		},
-	},
 
-	"crash-mid-transaction": {
-		Name:  "crash-mid-transaction",
-		Title: "Crash mid-transaction",
-		Blurb: "Allocate, then let the document fail. In the trap a number burns; bound to the transaction it does not.",
-		Panel: "gapless",
-		Note: "Gaplessness is a durability property. Bind the allocate to the document's transaction (correct): a " +
-			"failed save rolls back and consumes no number. Allocate first, then save in a separate step (the trap): " +
-			"a failed save leaves the counter advanced, so the run gaps — …00007, [gap], 00009.",
-		Config: map[string]any{
-			"mode": "commit",
+		{
+			Name:  "new-year-reset",
+			Title: "New Year reset",
+			Blurb: "Allocate across Dec 31 → Jan 1 under Yearly and watch the sequence fall back to 1.",
+			Panel: "reset",
+			Note: "Under a Yearly reset, allocate a few numbers on Dec 31 2026, then advance the clock to Jan 1 2027 " +
+				"and allocate again: the number rolls to INV-2027-00001. The reset is not a special case — the period " +
+				"key changed from 2026 to 2027, so the Store starts a fresh counter. Try Monthly and Daily too.",
+			Config: map[string]any{
+				keyReset: resetYearly,
+				"at":     "2026-12-30",
+			},
 		},
-	},
+
+		{
+			Name:  "crash-mid-transaction",
+			Title: "Crash mid-transaction",
+			Blurb: "Allocate, then let the document fail. In the trap a number burns; bound to the transaction it does not.",
+			Panel: "gapless",
+			Note: "Gaplessness is a durability property. Bind the allocate to the document's transaction (correct): a " +
+				"failed save rolls back and consumes no number. Allocate first, then save in a separate step (the trap): " +
+				"a failed save leaves the counter advanced, so the run gaps — …00007, [gap], 00009.",
+			Config: map[string]any{
+				"mode": "commit",
+			},
+		},
+	}
 }
 
-// scenarioOrder fixes the presentation order in the UI, the flagship ledger
-// story first.
-var scenarioOrder = []string{"german-invoice-run", "two-tenants", "new-year-reset", "crash-mid-transaction"}
-
 func scenarioList() []map[string]any {
-	out := make([]map[string]any, 0, len(scenarioOrder))
-	for _, name := range scenarioOrder {
-		sc, ok := scenarios[name]
-		if !ok {
-			continue
-		}
+	all := scenarios()
+	out := make([]map[string]any, 0, len(all))
+	for _, sc := range all {
 		out = append(out, map[string]any{
 			"name":  sc.Name,
 			"title": sc.Title,
@@ -110,11 +114,12 @@ func scenarioList() []map[string]any {
 // arrive as a bare string or as {"name": ...}.
 func handleLoadScenario(in []byte) (any, error) {
 	name := scenarioName(in)
-	sc, ok := scenarios[name]
-	if !ok {
-		return nil, badArg("unknown_scenario", fmt.Sprintf("unknown scenario %q", name))
+	for _, sc := range scenarios() {
+		if sc.Name == name {
+			return sc, nil
+		}
 	}
-	return sc, nil
+	return nil, badArg("unknown_scenario", fmt.Sprintf("unknown scenario %q", name))
 }
 
 // scenarioName extracts the requested name from a bare string or a {name}

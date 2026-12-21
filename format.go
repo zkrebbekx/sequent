@@ -207,9 +207,9 @@ func (f *Format) period(at time.Time) string {
 		return pad(int64(t.Year()), 4) + "-" + pad(int64(t.Month()), 2)
 	case Daily:
 		return pad(int64(t.Year()), 4) + "-" + pad(int64(t.Month()), 2) + "-" + pad(int64(t.Day()), 2)
-	default: // Never
-		return ""
+	case Never:
 	}
+	return ""
 }
 
 // encodeKey joins parts with a length-prefixed framing (<len>:<bytes> per part)

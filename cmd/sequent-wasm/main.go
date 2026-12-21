@@ -42,11 +42,12 @@ import (
 )
 
 func main() {
+	s := newSessions()
 	obj := map[string]any{}
 	register(obj, "render", handleRender)
-	register(obj, "allocate", handleAllocate)
-	register(obj, "crash", handleCrash)
-	register(obj, "reset", handleReset)
+	register(obj, "allocate", s.handleAllocate)
+	register(obj, "crash", s.handleCrash)
+	register(obj, keyReset, s.handleReset)
 	register(obj, "loadScenario", handleLoadScenario)
 	obj["scenarios"] = toJS(scenarioList())
 
@@ -67,7 +68,7 @@ func register(obj map[string]any, name string, fn func([]byte) (any, error)) {
 	obj[name] = js.FuncOf(func(_ js.Value, args []js.Value) (result any) {
 		defer func() {
 			if r := recover(); r != nil {
-				result = toJS(map[string]any{"error": fmt.Sprintf("panic: %v", r), "code": "panic"})
+				result = toJS(map[string]any{keyError: fmt.Sprintf("panic: %v", r), keyCode: "panic"})
 			}
 		}()
 		out, err := fn(input(args))
@@ -91,9 +92,9 @@ func input(args []js.Value) []byte {
 		return []byte(a.String())
 	case js.TypeUndefined, js.TypeNull:
 		return []byte("{}")
-	default:
-		return []byte(js.Global().Get("JSON").Call("stringify", a).String())
+	case js.TypeBoolean, js.TypeNumber, js.TypeSymbol, js.TypeObject, js.TypeFunction:
 	}
+	return []byte(js.Global().Get("JSON").Call("stringify", a).String())
 }
 
 // toJS marshals a Go value and parses it back into a native JS object so the
@@ -101,35 +102,41 @@ func input(args []js.Value) []byte {
 func toJS(v any) js.Value {
 	b, err := json.Marshal(v)
 	if err != nil {
-		b, _ = json.Marshal(map[string]any{"error": err.Error(), "code": "marshal"})
+		// js.ValueOf converts a map of strings directly, without JSON.
+		return js.ValueOf(map[string]any{keyError: err.Error(), keyCode: "marshal"})
 	}
 	return js.Global().Get("JSON").Call("parse", string(b))
 }
 
 // --- error contract ---------------------------------------------------------
 
+// The fields of the page's {error, code} shape.
+const (
+	keyError = "error"
+	keyCode  = "code"
+)
+
 // errObj renders an error as the page's {error, code} shape.
 func errObj(err error) map[string]any {
-	return map[string]any{"error": err.Error(), "code": errCode(err)}
+	return map[string]any{keyError: err.Error(), keyCode: errCode(err)}
 }
 
-// argErr is a bridge-minted validation error (a malformed instant, an unknown
+// argError is a bridge-minted validation error (a malformed instant, an unknown
 // reset policy) distinct from a library sentinel. It carries a stable code.
-type argErr struct {
+type argError struct {
 	code string
 	msg  string
 }
 
-func (e *argErr) Error() string { return e.msg }
+func (e *argError) Error() string { return e.msg }
 
-func badArg(code, msg string) error { return &argErr{code: code, msg: msg} }
+func badArg(code, msg string) error { return &argError{code: code, msg: msg} }
 
-// errCode maps an error to a stable string code: a bridge argErr keeps its own
+// errCode maps an error to a stable string code: a bridge argError keeps its own
 // code, and every sequent sentinel is mirrored onto its name. An unrecognised
 // error is "error".
 func errCode(err error) string {
-	var a *argErr
-	if errors.As(err, &a) {
+	if a, ok := errors.AsType[*argError](err); ok {
 		return a.code
 	}
 	switch {
@@ -158,35 +165,41 @@ func errCode(err error) string {
 // giant-pad allocation is impossible; this bounds only the literal length.
 const maxTemplateLen = 512
 
-var (
+// sessions holds the Stores of every page session, keyed by the id the page
+// passes.
+type sessions struct {
 	mu sync.Mutex
 	// stores holds the reference MemStore for each ledger session id. A ledger's
 	// counter persists here across Allocate calls, so the visible run marches.
-	stores = map[string]*sequent.MemStore{}
+	stores map[string]*sequent.MemStore
 	// txStores holds the transactional store for each gapless-panel session id.
-	txStores = map[string]*txStore{}
-)
+	txStores map[string]*txStore
+}
+
+func newSessions() *sessions {
+	return &sessions{stores: map[string]*sequent.MemStore{}, txStores: map[string]*txStore{}}
+}
 
 // memStore returns the MemStore for id, creating an empty one on first use.
-func memStore(id string) *sequent.MemStore {
-	mu.Lock()
-	defer mu.Unlock()
-	s, ok := stores[id]
+func (ss *sessions) memStore(id string) *sequent.MemStore {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	s, ok := ss.stores[id]
 	if !ok {
 		s = sequent.NewMemStore()
-		stores[id] = s
+		ss.stores[id] = s
 	}
 	return s
 }
 
 // txMemStore returns the transactional store for id, creating one on first use.
-func txMemStore(id string) *txStore {
-	mu.Lock()
-	defer mu.Unlock()
-	s, ok := txStores[id]
+func (ss *sessions) txMemStore(id string) *txStore {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	s, ok := ss.txStores[id]
 	if !ok {
 		s = newTxStore()
-		txStores[id] = s
+		ss.txStores[id] = s
 	}
 	return s
 }
@@ -240,26 +253,33 @@ type formatSpec struct {
 	At       string `json:"at"`
 }
 
+// built is a compiled Format with the scope and instant of one call.
+type built struct {
+	f     *sequent.Format
+	scope sequent.Scope
+	at    time.Time
+}
+
 // build compiles the Format and resolves the scope and instant, surfacing the
 // exact library sentinel for a malformed template (ErrBadTemplate / ErrNoSeq).
-func (spec formatSpec) build() (*sequent.Format, sequent.Scope, time.Time, error) {
+func (spec formatSpec) build() (built, error) {
 	if len(spec.Template) > maxTemplateLen {
-		return nil, sequent.Scope{}, time.Time{}, badArg("invalid_argument", fmt.Sprintf(
+		return built{}, badArg("invalid_argument", fmt.Sprintf(
 			"template must be at most %d characters; got %d", maxTemplateLen, len(spec.Template)))
 	}
 	reset, err := parseReset(spec.Reset)
 	if err != nil {
-		return nil, sequent.Scope{}, time.Time{}, err
+		return built{}, err
 	}
 	f, err := sequent.NewFormat(spec.Template, reset)
 	if err != nil {
-		return nil, sequent.Scope{}, time.Time{}, err
+		return built{}, err
 	}
 	at, err := parseTime("at", spec.At)
 	if err != nil {
-		return nil, sequent.Scope{}, time.Time{}, err
+		return built{}, err
 	}
-	return f, sequent.Scope{Tenant: spec.Tenant, Series: spec.Series}, at, nil
+	return built{f: f, scope: sequent.Scope{Tenant: spec.Tenant, Series: spec.Series}, at: at}, nil
 }
 
 // parseReset maps a UI string to a sequent.Reset. An empty string is Never,
@@ -268,7 +288,7 @@ func parseReset(s string) (sequent.Reset, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "", "never":
 		return sequent.Never, nil
-	case "yearly":
+	case resetYearly:
 		return sequent.Yearly, nil
 	case "monthly":
 		return sequent.Monthly, nil
@@ -303,7 +323,7 @@ func parseTime(field, value string) (time.Time, error) {
 // prove the exact key Allocate used and that two scopes never share one.
 func decodeKey(key string) (tenant, series, period string) {
 	parts := make([]string, 0, 3)
-	for len(key) > 0 && len(parts) < 3 {
+	for key != "" && len(parts) < 3 {
 		i := strings.IndexByte(key, ':')
 		if i < 0 {
 			break
@@ -339,13 +359,15 @@ func keyOf(f *sequent.Format, scope sequent.Scope, at time.Time) keyDTO {
 
 type renderRequest struct {
 	formatSpec
+
 	Seq int64 `json:"seq"`
 }
 
 type renderResponse struct {
+	keyDTO
+
 	Rendered string `json:"rendered"`
 	Seq      int64  `json:"seq"`
-	keyDTO
 }
 
 // handleRender previews the template for an explicit counter without touching a
@@ -356,14 +378,12 @@ func handleRender(in []byte) (any, error) {
 	if err := json.Unmarshal(in, &req); err != nil {
 		return nil, err
 	}
-	f, scope, at, err := req.build()
+	b, err := req.build()
 	if err != nil {
 		return nil, err
 	}
-	seq := req.Seq
-	if seq < 1 {
-		seq = 1
-	}
+	f, scope, at := b.f, b.scope, b.at
+	seq := max(req.Seq, 1)
 	rendered, err := f.Render(scope, seq, at)
 	if err != nil {
 		return nil, err
@@ -375,28 +395,31 @@ func handleRender(in []byte) (any, error) {
 
 type allocateRequest struct {
 	formatSpec
+
 	Store string `json:"store"`
 }
 
 type allocateResponse struct {
+	keyDTO
+
 	Number string `json:"number"`
 	Seq    int64  `json:"seq"`
-	keyDTO
 }
 
 // handleAllocate draws the next number from the session's MemStore. The counter
 // persists across calls under the (scope, period) key, so the visible ledger
 // marches, and it restarts at 1 whenever the period key changes.
-func handleAllocate(in []byte) (any, error) {
+func (ss *sessions) handleAllocate(in []byte) (any, error) {
 	var req allocateRequest
 	if err := json.Unmarshal(in, &req); err != nil {
 		return nil, err
 	}
-	f, scope, at, err := req.build()
+	b, err := req.build()
 	if err != nil {
 		return nil, err
 	}
-	st := memStore(req.Store)
+	f, scope, at := b.f, b.scope, b.at
+	st := ss.memStore(req.Store)
 	number, err := f.Allocate(context.Background(), st, scope, at)
 	if err != nil {
 		return nil, err
@@ -409,17 +432,19 @@ func handleAllocate(in []byte) (any, error) {
 
 type crashRequest struct {
 	formatSpec
+
 	Store   string `json:"store"`
 	Mode    string `json:"mode"`    // "commit" (correct) or "trap"
 	Outcome string `json:"outcome"` // "ok" or "fail"
 }
 
 type crashResponse struct {
+	keyDTO
+
 	Number    string `json:"number"`
 	Seq       int64  `json:"seq"`
 	Committed bool   `json:"committed"`
 	Gap       bool   `json:"gap"`
-	keyDTO
 }
 
 // handleCrash drives the gapless-vs-trap panel over a transactional store. Every
@@ -431,16 +456,17 @@ type crashResponse struct {
 //   - trap + fail: the number was allocated in one step, the document created in
 //     another that failed. The counter already advanced, so the number is burned
 //     and the run gaps. This is the Odoo trap.
-func handleCrash(in []byte) (any, error) {
+func (ss *sessions) handleCrash(in []byte) (any, error) {
 	var req crashRequest
 	if err := json.Unmarshal(in, &req); err != nil {
 		return nil, err
 	}
-	f, scope, at, err := req.build()
+	b, err := req.build()
 	if err != nil {
 		return nil, err
 	}
-	st := txMemStore(req.Store)
+	f, scope, at := b.f, b.scope, b.at
+	st := ss.txMemStore(req.Store)
 	k := keyOf(f, scope, at)
 	number, err := f.Allocate(context.Background(), st, scope, at)
 	if err != nil {
@@ -467,14 +493,14 @@ type resetRequest struct {
 
 // handleReset drops the session's counters (both store kinds), so a ledger
 // starts again from empty.
-func handleReset(in []byte) (any, error) {
+func (ss *sessions) handleReset(in []byte) (any, error) {
 	var req resetRequest
 	if err := json.Unmarshal(in, &req); err != nil {
 		return nil, err
 	}
-	mu.Lock()
-	delete(stores, req.Store)
-	delete(txStores, req.Store)
-	mu.Unlock()
+	ss.mu.Lock()
+	delete(ss.stores, req.Store)
+	delete(ss.txStores, req.Store)
+	ss.mu.Unlock()
 	return map[string]any{"ok": true, "store": req.Store}, nil
 }

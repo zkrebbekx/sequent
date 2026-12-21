@@ -61,31 +61,23 @@ func parseTemplate(tmpl string) ([]token, error) {
 
 	hasSeq := false
 	for i := 0; i < len(tmpl); {
-		switch c := tmpl[i]; c {
+		c := tmpl[i]
+		if (c == '{' || c == '}') && i+1 < len(tmpl) && tmpl[i+1] == c {
+			lit.WriteByte(c) // {{ or }}: an escaped brace
+			i += 2
+			continue
+		}
+		switch c {
 		case '{':
-			if i+1 < len(tmpl) && tmpl[i+1] == '{' {
-				lit.WriteByte('{')
-				i += 2
-				continue
-			}
-			rel := strings.IndexByte(tmpl[i+1:], '}')
-			if rel < 0 {
-				return nil, fmt.Errorf("%w: unbalanced '{' in %q", ErrBadTemplate, tmpl)
-			}
-			tok, err := parseToken(tmpl[i+1 : i+1+rel])
+			tok, n, err := parseBraced(tmpl, i)
 			if err != nil {
 				return nil, err
 			}
 			flush()
 			toks = append(toks, tok)
 			hasSeq = hasSeq || tok.kind == seqToken
-			i += 1 + rel + 1
+			i += n
 		case '}':
-			if i+1 < len(tmpl) && tmpl[i+1] == '}' {
-				lit.WriteByte('}')
-				i += 2
-				continue
-			}
 			return nil, fmt.Errorf("%w: unbalanced '}' in %q", ErrBadTemplate, tmpl)
 		default:
 			lit.WriteByte(c)
@@ -98,6 +90,20 @@ func parseTemplate(tmpl string) ([]token, error) {
 		return nil, fmt.Errorf("%w: %q", ErrNoSeq, tmpl)
 	}
 	return toks, nil
+}
+
+// parseBraced compiles the token that opens at tmpl[i] == '{'. It returns
+// the token and the number of bytes it spans, braces included.
+func parseBraced(tmpl string, i int) (token, int, error) {
+	rel := strings.IndexByte(tmpl[i+1:], '}')
+	if rel < 0 {
+		return token{}, 0, fmt.Errorf("%w: unbalanced '{' in %q", ErrBadTemplate, tmpl)
+	}
+	tok, err := parseToken(tmpl[i+1 : i+1+rel])
+	if err != nil {
+		return token{}, 0, err
+	}
+	return tok, rel + 2, nil
 }
 
 // parseToken compiles the text between a single (non-escaped) { } pair.
