@@ -9,7 +9,7 @@ import (
 
 // feb14 is the reference instant used by the render golden vectors: a civil date
 // of 2026-02-14 in UTC.
-var feb14 = time.Date(2026, time.February, 14, 10, 30, 0, 0, time.UTC)
+func feb14() time.Time { return time.Date(2026, time.February, 14, 10, 30, 0, 0, time.UTC) }
 
 func mustFormat(t *testing.T, template string, reset Reset, opts ...Option) *Format {
 	t.Helper()
@@ -26,7 +26,7 @@ func TestGoldenRender(t *testing.T) {
 	t.Run("Given INV-{year}-{seq:05} yearly", func(t *testing.T) {
 		f := mustFormat(t, "INV-{year}-{seq:05}", Yearly)
 		t.Run("When rendering seq 42 at 2026-02-14", func(t *testing.T) {
-			got, err := f.Render(Scope{}, 42, feb14)
+			got, err := f.Render(Scope{}, 42, feb14())
 			t.Run("Then it is INV-2026-00042", func(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Render: %v", err)
@@ -37,7 +37,7 @@ func TestGoldenRender(t *testing.T) {
 			})
 		})
 		t.Run("When rendering seq 43", func(t *testing.T) {
-			got, _ := f.Render(Scope{}, 43, feb14)
+			got, _ := f.Render(Scope{}, 43, feb14())
 			t.Run("Then it is INV-2026-00043", func(t *testing.T) {
 				if got != "INV-2026-00043" {
 					t.Fatalf("Render = %q, want INV-2026-00043", got)
@@ -61,7 +61,7 @@ func TestGoldenPadding(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run("When rendering "+tc.want, func(t *testing.T) {
-				got, _ := f.Render(Scope{}, tc.seq, feb14)
+				got, _ := f.Render(Scope{}, tc.seq, feb14())
 				t.Run("Then it is "+tc.want, func(t *testing.T) {
 					if got != tc.want {
 						t.Fatalf("Render(%d) = %q, want %q", tc.seq, got, tc.want)
@@ -73,7 +73,7 @@ func TestGoldenPadding(t *testing.T) {
 	t.Run("Given a bare {seq} template", func(t *testing.T) {
 		f := mustFormat(t, "{seq}", Never)
 		t.Run("When rendering seq 42", func(t *testing.T) {
-			got, _ := f.Render(Scope{}, 42, feb14)
+			got, _ := f.Render(Scope{}, 42, feb14())
 			t.Run("Then it is 42 (no padding)", func(t *testing.T) {
 				if got != "42" {
 					t.Fatalf("Render = %q, want 42", got)
@@ -84,7 +84,7 @@ func TestGoldenPadding(t *testing.T) {
 	t.Run("Given an explicit-zero-width {seq:0} template", func(t *testing.T) {
 		f := mustFormat(t, "{seq:0}", Never)
 		t.Run("When rendering seq 42", func(t *testing.T) {
-			got, _ := f.Render(Scope{}, 42, feb14)
+			got, _ := f.Render(Scope{}, 42, feb14())
 			t.Run("Then width 0 means no padding", func(t *testing.T) {
 				if got != "42" {
 					t.Fatalf("Render = %q, want 42", got)
@@ -102,7 +102,7 @@ func TestGoldenTokens(t *testing.T) {
 		// is verified inline as {literal}.
 		f := mustFormat(t, "{year}|{year2}|{month}|{day}|{tenant}|{series}|{{literal}}|{seq}", Never)
 		t.Run("When rendering for tenant acme / series INV at 2026-02-14", func(t *testing.T) {
-			got, err := f.Render(Scope{Tenant: "acme", Series: "INV"}, 7, feb14)
+			got, err := f.Render(Scope{Tenant: "acme", Series: "INV"}, 7, feb14())
 			if err != nil {
 				t.Fatalf("Render: %v", err)
 			}
@@ -117,7 +117,7 @@ func TestGoldenTokens(t *testing.T) {
 	t.Run("Given a template that is only escaped braces plus a seq", func(t *testing.T) {
 		f := mustFormat(t, "{{}}{seq}", Never)
 		t.Run("Then {{ and }} emit literal { and }", func(t *testing.T) {
-			got, _ := f.Render(Scope{}, 1, feb14)
+			got, _ := f.Render(Scope{}, 1, feb14())
 			if got != "{}1" {
 				t.Fatalf("Render = %q, want {}1", got)
 			}
@@ -244,7 +244,7 @@ func TestRenderRejectsNonPositiveSeq(t *testing.T) {
 		for _, seq := range []int64{0, -1, -100} {
 			t.Run("When rendering a non-positive seq", func(t *testing.T) {
 				t.Run("Then Render returns ErrBadSeq and no string", func(t *testing.T) {
-					got, err := f.Render(Scope{}, seq, feb14)
+					got, err := f.Render(Scope{}, seq, feb14())
 					if !errors.Is(err, ErrBadSeq) {
 						t.Fatalf("Render(%d) error = %v, want ErrBadSeq", seq, err)
 					}

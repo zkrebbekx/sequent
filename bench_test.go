@@ -6,11 +6,6 @@ import (
 	"time"
 )
 
-var (
-	benchStr string
-	benchErr error
-)
-
 // BenchmarkRender measures the pure template render for a realistic invoice
 // format with a date, padded counter, and scope tokens.
 func BenchmarkRender(b *testing.B) {
@@ -18,9 +13,12 @@ func BenchmarkRender(b *testing.B) {
 	scope := Scope{Tenant: "acme", Series: "INV"}
 	at := time.Date(2026, time.February, 14, 12, 0, 0, 0, time.UTC)
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		benchStr, benchErr = f.Render(scope, int64(i+1), at)
+	var n int64
+	for b.Loop() {
+		n++
+		if _, err := f.Render(scope, n, at); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -33,9 +31,10 @@ func BenchmarkAllocate(b *testing.B) {
 	at := time.Date(2026, time.February, 14, 12, 0, 0, 0, time.UTC)
 	ctx := context.Background()
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		benchStr, benchErr = f.Allocate(ctx, store, scope, at)
+	for b.Loop() {
+		if _, err := f.Allocate(ctx, store, scope, at); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -45,9 +44,8 @@ func BenchmarkKey(b *testing.B) {
 	scope := Scope{Tenant: "acme", Series: "INV"}
 	at := time.Date(2026, time.February, 14, 12, 0, 0, 0, time.UTC)
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		benchStr = f.Key(scope, at)
+	for b.Loop() {
+		f.Key(scope, at)
 	}
 }
 

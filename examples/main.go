@@ -15,6 +15,9 @@ import (
 	"github.com/zkrebbekx/sequent"
 )
 
+// tenant is the one tenant the examples number documents for.
+const tenant = "acme"
+
 func main() {
 	ctx := context.Background()
 	f, err := sequent.NewFormat("INV-{year}-{seq:05}", sequent.Yearly)
@@ -33,8 +36,8 @@ func simpleRun(ctx context.Context, f *sequent.Format) {
 	fmt.Println("== simple run (memory Store) ==")
 	store := sequent.NewMemStore()
 	at := time.Date(2026, time.February, 14, 10, 0, 0, 0, time.UTC)
-	for i := 0; i < 3; i++ {
-		num, _ := f.Allocate(ctx, store, sequent.Scope{Tenant: "acme"}, at)
+	for range 3 {
+		num, _ := f.Allocate(ctx, store, sequent.Scope{Tenant: tenant}, at)
 		fmt.Println(" ", num)
 	}
 }
@@ -43,7 +46,7 @@ func simpleRun(ctx context.Context, f *sequent.Format) {
 func yearlyReset(ctx context.Context, f *sequent.Format) {
 	fmt.Println("== yearly reset ==")
 	store := sequent.NewMemStore()
-	scope := sequent.Scope{Tenant: "acme"}
+	scope := sequent.Scope{Tenant: tenant}
 	dec := time.Date(2026, time.December, 31, 23, 0, 0, 0, time.UTC)
 	jan := time.Date(2027, time.January, 1, 0, 30, 0, 0, time.UTC)
 	a, _ := f.Allocate(ctx, store, scope, dec)
@@ -57,9 +60,9 @@ func scopeIsolation(ctx context.Context, f *sequent.Format) {
 	fmt.Println("== scope isolation ==")
 	store := sequent.NewMemStore()
 	at := time.Date(2026, time.February, 14, 10, 0, 0, 0, time.UTC)
-	acme, _ := f.Allocate(ctx, store, sequent.Scope{Tenant: "acme", Series: "INV"}, at)
+	acme, _ := f.Allocate(ctx, store, sequent.Scope{Tenant: tenant, Series: "INV"}, at)
 	globex, _ := f.Allocate(ctx, store, sequent.Scope{Tenant: "globex", Series: "INV"}, at)
-	credit, _ := f.Allocate(ctx, store, sequent.Scope{Tenant: "acme", Series: "CN"}, at)
+	credit, _ := f.Allocate(ctx, store, sequent.Scope{Tenant: tenant, Series: "CN"}, at)
 	fmt.Printf("  acme/INV=%s  globex/INV=%s  acme/CN=%s (all start at 1)\n", acme, globex, credit)
 }
 
@@ -69,7 +72,7 @@ func scopeIsolation(ctx context.Context, f *sequent.Format) {
 func gaplessTransaction(ctx context.Context, f *sequent.Format) {
 	fmt.Println("== gapless transaction (rollback burns no number) ==")
 	l := newLedger()
-	scope := sequent.Scope{Tenant: "acme"}
+	scope := sequent.Scope{Tenant: tenant}
 	at := time.Date(2026, time.February, 14, 10, 0, 0, 0, time.UTC)
 
 	// Attempt 1: allocate inside a transaction, then the document insert fails.

@@ -5,10 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 )
+
+// errDBExploded is the error the failing test Store returns.
+var errDBExploded = errors.New("db exploded")
 
 func mustAllocate(t *testing.T, f *Format, s Store, scope Scope, at time.Time) string {
 	t.Helper()
@@ -32,7 +36,7 @@ func TestGoldenYearlyReset(t *testing.T) {
 
 		t.Run("When 42 numbers are allocated in 2026", func(t *testing.T) {
 			var last string
-			for i := 0; i < 42; i++ {
+			for range 42 {
 				last = mustAllocate(t, f, store, scope, dec31)
 			}
 			t.Run("Then the 42nd is INV-2026-00042", func(t *testing.T) {
@@ -69,7 +73,7 @@ func TestGoldenMonthlyReset(t *testing.T) {
 
 		t.Run("When three numbers are allocated in February", func(t *testing.T) {
 			var last string
-			for i := 0; i < 3; i++ {
+			for range 3 {
 				last = mustAllocate(t, f, store, scope, feb)
 			}
 			t.Run("Then the third is INV-202602-0003", func(t *testing.T) {
@@ -127,7 +131,7 @@ func TestNeverDoesNotReset(t *testing.T) {
 func TestGoldenScopeIsolation(t *testing.T) {
 	f := mustFormat(t, "{tenant}-{series}-{seq:03}", Yearly)
 	store := NewMemStore()
-	at := feb14
+	at := feb14()
 
 	t.Run("Given two tenants allocating the same instant", func(t *testing.T) {
 		t.Run("Then each tenant starts at 1 independently", func(t *testing.T) {
@@ -160,8 +164,8 @@ func TestGoldenConsecutive(t *testing.T) {
 		seen := make(map[string]bool, 1000)
 		t.Run("Then the rendered numbers are exactly 1..1000, no gap, no repeat", func(t *testing.T) {
 			for i := 1; i <= 1000; i++ {
-				got := mustAllocate(t, f, store, scope, feb14)
-				want := fmt.Sprintf("%d", i)
+				got := mustAllocate(t, f, store, scope, feb14())
+				want := strconv.Itoa(i)
 				if got != want {
 					t.Fatalf("allocation %d = %q, want %q", i, got, want)
 				}
@@ -195,8 +199,8 @@ func TestKeyCollisionSafety(t *testing.T) {
 		for _, tc := range cases {
 			t.Run("When keying "+tc.name, func(t *testing.T) {
 				t.Run("Then the two scopes produce distinct keys", func(t *testing.T) {
-					ka := f.Key(tc.a, feb14)
-					kb := f.Key(tc.b, feb14)
+					ka := f.Key(tc.a, feb14())
+					kb := f.Key(tc.b, feb14())
 					if ka == kb {
 						t.Fatalf("collision: %+v and %+v both key to %q", tc.a, tc.b, ka)
 					}
@@ -208,8 +212,8 @@ func TestKeyCollisionSafety(t *testing.T) {
 	t.Run("Given adversarial scopes allocated against one Store", func(t *testing.T) {
 		t.Run("Then the two counters stay independent (both start at 1)", func(t *testing.T) {
 			store := NewMemStore()
-			x := mustAllocate(t, f, store, Scope{Tenant: "a|b"}, feb14)
-			y := mustAllocate(t, f, store, Scope{Tenant: "a", Series: "b"}, feb14)
+			x := mustAllocate(t, f, store, Scope{Tenant: "a|b"}, feb14())
+			y := mustAllocate(t, f, store, Scope{Tenant: "a", Series: "b"}, feb14())
 			if x != "1" || y != "1" {
 				t.Fatalf("got %q,%q want 1,1 (no cross-scope collision)", x, y)
 			}
@@ -222,7 +226,9 @@ func TestKeyCollisionSafety(t *testing.T) {
 // delimiters, distinct (tenant, series, period) triples never share a key.
 func TestKeyInjective(t *testing.T) {
 	t.Run("Given random (tenant, series, period) triples over a hostile alphabet", func(t *testing.T) {
-		r := rand.New(rand.NewSource(1))
+		// A fixed seed makes the property check reproducible; nothing here is
+		// secret.
+		r := rand.New(rand.NewSource(1)) //nolint:gosec // G404: see above.
 		alphabet := []byte("ab:|0123456789 -")
 		randStr := func() string {
 			n := r.Intn(6)
@@ -234,7 +240,7 @@ func TestKeyInjective(t *testing.T) {
 		}
 		t.Run("Then encodeKey is injective (no two distinct triples collide)", func(t *testing.T) {
 			seen := make(map[string][3]string, 20000)
-			for i := 0; i < 20000; i++ {
+			for range 20000 {
 				triple := [3]string{randStr(), randStr(), randStr()}
 				k := encodeKey(triple[0], triple[1], triple[2])
 				if prev, ok := seen[k]; ok && prev != triple {
@@ -261,19 +267,17 @@ func TestConcurrentAllocate(t *testing.T) {
 
 		results := make([]string, total)
 		var wg sync.WaitGroup
-		for g := 0; g < goroutines; g++ {
-			wg.Add(1)
-			go func(g int) {
-				defer wg.Done()
-				for i := 0; i < per; i++ {
-					got, err := f.Allocate(context.Background(), store, scope, feb14)
+		for g := range goroutines {
+			wg.Go(func() {
+				for i := range per {
+					got, err := f.Allocate(context.Background(), store, scope, feb14())
 					if err != nil {
 						t.Errorf("Allocate: %v", err)
 						return
 					}
 					results[g*per+i] = got
 				}
-			}(g)
+			})
 		}
 		wg.Wait()
 
@@ -326,7 +330,7 @@ func TestAllocateErrorPaths(t *testing.T) {
 
 	t.Run("Given a nil Store", func(t *testing.T) {
 		t.Run("Then Allocate returns ErrNilStore", func(t *testing.T) {
-			_, err := f.Allocate(context.Background(), nil, Scope{}, feb14)
+			_, err := f.Allocate(context.Background(), nil, Scope{}, feb14())
 			if !errors.Is(err, ErrNilStore) {
 				t.Fatalf("error = %v, want ErrNilStore", err)
 			}
@@ -334,9 +338,9 @@ func TestAllocateErrorPaths(t *testing.T) {
 	})
 
 	t.Run("Given a Store that returns an error", func(t *testing.T) {
-		sentinel := errors.New("db exploded")
+		sentinel := errDBExploded
 		t.Run("Then Allocate propagates it unwrapped", func(t *testing.T) {
-			_, err := f.Allocate(context.Background(), errStore{sentinel}, Scope{}, feb14)
+			_, err := f.Allocate(context.Background(), errStore{sentinel}, Scope{}, feb14())
 			if !errors.Is(err, sentinel) {
 				t.Fatalf("error = %v, want the store's sentinel", err)
 			}
@@ -345,7 +349,7 @@ func TestAllocateErrorPaths(t *testing.T) {
 
 	t.Run("Given a Store that violates its contract with a zero counter", func(t *testing.T) {
 		t.Run("Then Allocate surfaces ErrBadSeq rather than rendering garbage", func(t *testing.T) {
-			_, err := f.Allocate(context.Background(), zeroStore{}, Scope{}, feb14)
+			_, err := f.Allocate(context.Background(), zeroStore{}, Scope{}, feb14())
 			if !errors.Is(err, ErrBadSeq) {
 				t.Fatalf("error = %v, want ErrBadSeq", err)
 			}
@@ -357,11 +361,11 @@ func TestAllocateErrorPaths(t *testing.T) {
 		cancel()
 		store := NewMemStore()
 		t.Run("Then Allocate returns the cancellation and consumes no number", func(t *testing.T) {
-			_, err := f.Allocate(ctx, store, Scope{Tenant: "acme"}, feb14)
+			_, err := f.Allocate(ctx, store, Scope{Tenant: "acme"}, feb14())
 			if !errors.Is(err, context.Canceled) {
 				t.Fatalf("error = %v, want context.Canceled", err)
 			}
-			if got := store.Peek(f.Key(Scope{Tenant: "acme"}, feb14)); got != 0 {
+			if got := store.Peek(f.Key(Scope{Tenant: "acme"}, feb14())); got != 0 {
 				t.Fatalf("counter advanced to %d despite cancellation", got)
 			}
 		})
@@ -371,7 +375,7 @@ func TestAllocateErrorPaths(t *testing.T) {
 		t.Run("Then Allocate asks for exactly Format.Key(scope, at)", func(t *testing.T) {
 			rec := &recordingStore{}
 			scope := Scope{Tenant: "acme", Series: "INV"}
-			at := feb14
+			at := feb14()
 			if _, err := f.Allocate(context.Background(), rec, scope, at); err != nil {
 				t.Fatalf("Allocate: %v", err)
 			}

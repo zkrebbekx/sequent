@@ -29,7 +29,7 @@ That is where gaplessness actually lives, and it belongs with your database.
 - **A civil-date period.** The period follows the format's timezone, not the
   server's UTC clock. An invoice at `2027-01-01T00:30+09:00` belongs to year
   2026 under a UTC format, because that instant is still 2026 in UTC.
-- **Zero dependencies.** Go 1.23+.
+- **Zero dependencies.** Go 1.26+.
 
 ```go
 import "github.com/zkrebbekx/sequent"

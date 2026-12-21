@@ -15,7 +15,7 @@ func Example() {
 	store := sequent.NewMemStore()
 	at := time.Date(2026, time.February, 14, 10, 0, 0, 0, time.UTC)
 
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		num, _ := f.Allocate(context.Background(), store, sequent.Scope{Tenant: "acme"}, at)
 		fmt.Println(num)
 	}
